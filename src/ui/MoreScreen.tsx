@@ -1,4 +1,4 @@
-import { Trash2 } from 'lucide-react';
+import { GitMerge, Trash2 } from 'lucide-react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useState, type ReactNode } from 'react';
 import {
@@ -7,11 +7,12 @@ import {
 import { db, loadDataset } from '../db/db';
 import type { Dataset, Transaction } from '../db/types';
 import { parseBackup } from '../backup';
+import { mergePeople } from '../db/mergePeople';
 import { reviewIssues } from '../engine/review';
 import { daysSinceBackup, exportBackup, KEY_LAST_BACKUP, KEY_RESTORE_SNAPSHOT, restoreWithSnapshot, undoRestore } from '../lib/backupFile';
 import { fmt, parseMoney } from '../lib/money';
 import { currentMonth, monthLabel, todayISO } from '../lib/months';
-import { useData } from './common';
+import { Sheet, useData } from './common';
 import { Avatar } from './icons';
 import { InstallmentsScreen } from './InstallmentsScreen';
 import { RecurringScreen } from './RecurringScreen';
@@ -72,6 +73,7 @@ export function MoreScreen({ theme, setTheme, onEditTx }: { theme: Theme; setThe
   const [salValue, setSalValue] = useState('');
   const [msg, setMsg] = useState('');
   const [page, setPage] = useState<'installments' | 'recurring' | 'review' | null>(null);
+  const [merging, setMerging] = useState<string | null>(null);
   const lastBackup = useLiveQuery(() => db.meta.get(KEY_LAST_BACKUP), []);
   const snapshot = useLiveQuery(() => db.meta.get(KEY_RESTORE_SNAPSHOT), []);
   const dismissed = useLiveQuery(() => db.meta.get(KEY_REVIEW_DISMISSED), []);
@@ -168,11 +170,37 @@ export function MoreScreen({ theme, setTheme, onEditTx }: { theme: Theme; setThe
           {people.map((p) => (
             <div key={p.id} className="item">
               <input className="input grow" value={p.name} onChange={(e) => db.people.update(p.id, { name: e.target.value })} aria-label="Nome" />
+              {people.length > 1 && <button className="icon-btn" aria-label={`Juntar ${p.name} com outra pessoa`} onClick={() => setMerging(p.id)}><GitMerge size={17} /></button>}
               <button className="icon-btn" aria-label="Remover" onClick={async () => confirm(`Remover ${p.name}?`) && removedMsg(await removePerson(p.id))}><Trash2 size={17} /></button>
             </div>
           ))}
         </div>
         <AddRow placeholder="Nova pessoa" onAdd={(n) => addPerson(n)} />
+        <p className="small muted">Mesma pessoa com dois nomes? Toque em <GitMerge size={13} aria-hidden /> para juntar tudo num nome só.</p>
+        {merging && (() => {
+          const from = data.people.find((x) => x.id === merging);
+          if (!from) return null;
+          return (
+            <Sheet title={`Juntar ${from.name} com…`} onClose={() => setMerging(null)}>
+              <p className="small muted" style={{ marginTop: 0 }}>Todos os gastos, parcelas, fixos, acertos e pagamentos de {from.name} passam para a pessoa escolhida, e {from.name} sai da lista.</p>
+              <div className="list">
+                {people.filter((x) => x.id !== from.id).map((to) => (
+                  <button key={to.id} className="item" style={{ width: '100%', textAlign: 'left', background: 'none', border: 0, font: 'inherit', color: 'inherit', cursor: 'pointer' }} onClick={async () => {
+                    if (!confirm(`Juntar ${from.name} em ${to.name}? Tudo de ${from.name} passa a ser de ${to.name}. Dá para desfazer depois em Backup.`)) return;
+                    const r = mergePeople(await loadDataset(), from.id, to.id);
+                    await restoreWithSnapshot(r.data, `junção de ${from.name} em ${to.name}`);
+                    setMerging(null);
+                    alert(`${from.name} foi juntada em ${to.name}: ${r.moved} ${r.moved === 1 ? 'registro passou' : 'registros passaram'} para ${to.name}.`);
+                  }}>
+                    <Avatar icon="👤" />
+                    <span className="grow">{to.name}</span>
+                  </button>
+                ))}
+              </div>
+              <button className="btn secondary" onClick={() => setMerging(null)}>Cancelar</button>
+            </Sheet>
+          );
+        })()}
       </Section>
 
       <Section title="Salário por mês" hint="O salário vale a partir do mês indicado até a próxima mudança. Receitas pontuais (13º, bônus, honorários) você lança pelo botão + como “Receita”.">
@@ -236,9 +264,10 @@ export function MoreScreen({ theme, setTheme, onEditTx }: { theme: Theme; setThe
             <>
               <div style={{ height: 8 }} />
               <button className="btn secondary" onClick={async () => {
-                if (!confirm('Voltar para os dados de antes da última restauração?')) return;
-                setMsg(await undoRestore() ? 'Restauração desfeita.' : 'Não há o que desfazer.');
-              }}>Desfazer a última restauração ({(snapshot.value as { at: string }).at.split('-').reverse().join('/')})</button>
+                const label = (snapshot.value as { label?: string }).label ?? 'restauração';
+                if (!confirm(`Voltar para os dados de antes da última ${label}?`)) return;
+                setMsg(await undoRestore() ? 'Desfeito.' : 'Não há o que desfazer.');
+              }}>Desfazer a última {(snapshot.value as { label?: string }).label ?? 'restauração'} ({(snapshot.value as { at: string }).at.split('-').reverse().join('/')})</button>
             </>
           )}
           <div style={{ height: 8 }} />
@@ -257,7 +286,7 @@ export function MoreScreen({ theme, setTheme, onEditTx }: { theme: Theme; setThe
         {msg && <p className="small" style={{ whiteSpace: 'pre-line' }}>{msg}</p>}
       </Section>
 
-      <p className="small muted" style={{ textAlign: 'center' }}>Controle Financeiro · v1.5</p>
+      <p className="small muted" style={{ textAlign: 'center' }}>Controle Financeiro · v1.6</p>
     </>
   );
 }

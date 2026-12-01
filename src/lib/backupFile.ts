@@ -41,9 +41,10 @@ export async function exportBackup(): Promise<BackupResult> {
 }
 
 /** Substitui os dados, guardando antes uma cópia dos atuais para poder desfazer. */
-export async function restoreWithSnapshot(data: Dataset) {
+/** Troca todos os dados guardando os de antes (para "Desfazer"). `label` aparece no botão de desfazer. */
+export async function restoreWithSnapshot(data: Dataset, label = 'restauração') {
   const current = await loadDataset();
-  await db.meta.put({ key: KEY_RESTORE_SNAPSHOT, value: { at: todayISO(), data: current } });
+  await db.meta.put({ key: KEY_RESTORE_SNAPSHOT, value: { at: todayISO(), label, data: current } });
   await replaceDataset(data);
   await db.meta.put({ key: 'seeded', value: true });
 }
